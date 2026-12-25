@@ -1,0 +1,7 @@
+*
+!src
+!requirements.txt
+!superset_config.py
+!data/aspects.json
+!data/labels.jsonl
+!data/warehouse.duckdb

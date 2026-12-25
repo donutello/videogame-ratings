@@ -1,0 +1,32 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      DATASET: https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/raw
+    steps:
+      - uses: actions/checkout@v6
+      # Образы собираются до проверки: она перезаписывает базу, а в образе должна остаться настоящая
+      - run: docker compose --profile jobs build
+      - name: Весь путь данных на первых 20 000 отзывов
+        run: |
+          mkdir -p data/raw
+          (curl -s $DATASET/review_categories/Video_Games.jsonl.gz | zcat | head -n 20000 | gzip > data/raw/reviews.jsonl.gz) || true
+          (curl -s $DATASET/meta_categories/meta_Video_Games.jsonl.gz | zcat | head -n 20000 | gzip > data/raw/products.jsonl.gz) || true
+          docker compose up -d
+          until docker compose exec -T namenode hdfs dfs -put -f /raw/reviews.jsonl.gz /raw/products.jsonl.gz /; do sleep 5; done
+          for script in load train producer; do docker compose run --rm app python src/$script.py; done
+          timeout 180 docker compose run --rm app python src/consumer.py || true
+          docker compose run --rm app python -c "import duckdb; n = duckdb.connect('data/warehouse.duckdb').sql('select count(*) from reviews where day >= \'2023-01-01\'').fetchone()[0]; print('из Kafka:', n); assert n"
+          curl -sfL http://localhost:8088/ | grep -q 'Superset\|superset'
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+      - run: docker compose --profile jobs push app dashboard

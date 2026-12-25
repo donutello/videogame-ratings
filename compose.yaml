@@ -1,0 +1,54 @@
+# HDFS, Kafka, скрипты и дашборд. Порядок запуска — в README.md.
+x-hadoop: &hadoop
+  image: docker.io/apache/hadoop:3.5.0
+  user: root
+  environment:
+    CORE-SITE.XML_fs.defaultFS: hdfs://namenode:8020
+    HDFS-SITE.XML_dfs.replication: "1"
+    HDFS-SITE.XML_dfs.permissions.enabled: "false"
+    HDFS-SITE.XML_dfs.namenode.rpc-bind-host: 0.0.0.0
+    HDFS-SITE.XML_dfs.namenode.name.dir: /hadoop/name
+    HDFS-SITE.XML_dfs.datanode.data.dir: /hadoop/data
+
+services:
+  namenode:
+    <<: *hadoop
+    hostname: namenode
+    command: sh -c "[ -d /hadoop/name/current ] || hdfs namenode -format -nonInteractive; exec hdfs namenode"
+    volumes: [name:/hadoop/name, ./data/raw:/raw:ro]
+
+  datanode:
+    <<: *hadoop
+    hostname: datanode
+    command: hdfs datanode
+    volumes: [data:/hadoop/data]
+    depends_on: [namenode]
+
+  kafka:
+    image: docker.io/apache/kafka:4.4.0
+    hostname: kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+  app:  # запускается по требованию: podman-compose run --rm app python src/<скрипт>.py
+    build: {context: ., target: app}
+    image: ghcr.io/donutello/videogame-ratings:app
+    profiles: [jobs]
+    volumes: [./data:/app/data]
+
+  dashboard:
+    build: {context: ., target: dashboard}
+    image: ghcr.io/donutello/videogame-ratings:dashboard
+    ports: ["8088:8088"]
+    volumes: [./data:/data:ro]
+
+volumes:
+  name:
+  data:
